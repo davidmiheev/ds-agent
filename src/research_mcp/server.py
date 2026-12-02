@@ -111,8 +111,11 @@ def semantic_scholar_search(query: str, limit: int = 10, year_from: int | None =
     if year_from:
         params["year"] = f"{year_from}-"
     url = "https://api.semanticscholar.org/graph/v1/paper/search?" + urllib.parse.urlencode(params)
+    # Without a key the shared-IP rate limit is brutal (429s are routine on
+    # cloud hosts); a free key from semanticscholar.org/product/api raises it.
+    headers = {"x-api-key": os.environ["S2_API_KEY"]} if os.environ.get("S2_API_KEY") else None
     try:
-        data = _http_json(url, timeout=20.0)
+        data = _http_json(url, headers=headers, timeout=20.0)
     except Exception as e:
         return [{"error": f"semantic_scholar failed: {e}"}]
     out = []
@@ -208,22 +211,30 @@ def crossref_lookup(doi: str) -> dict:
 
 
 def bioRxiv_search(query: str, max_results: int = 10) -> list[dict]:
-    # bioRxiv's "text" endpoint is unofficially usable
-    url = f"https://api.biorxiv.org/details/biorxiv/{urllib.parse.quote(query)}/0?num_results={int(max_results)}"
+    """Free-text preprint search via Europe PMC (SRC:PPR covers bioRxiv,
+    medRxiv and other preprint servers). NOTE: api.biorxiv.org's /details/
+    endpoint only accepts a DOI or date interval — it has NO free-text search,
+    which is why this goes through Europe PMC instead."""
+    q = urllib.parse.quote(f"({query}) AND SRC:PPR")
+    url = ("https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+           f"?query={q}&format=json&resultType=core&pageSize={int(max_results)}")
     try:
-        d = _http_json(url, timeout=15.0)
+        # Europe PMC latency is highly variable (0.7s–15s for identical
+        # queries) — a 15s timeout makes the tool flaky for no real reason.
+        d = _http_json(url, timeout=30.0)
     except Exception as e:
         return [{"error": f"biorxiv failed: {e}"}]
     out = []
-    for c in d.get("collection", []) or []:
+    for c in (d.get("resultList") or {}).get("result", []) or []:
+        doi = c.get("doi", "")
         out.append({
             "title": c.get("title"),
-            "doi": c.get("doi"),
-            "url": f"https://www.biorxiv.org/content/{c.get('doi')}v{c.get('version','1')}",
-            "authors": (c.get("authors") or "").split(";")[:10],
-            "date": c.get("date"),
-            "category": c.get("category"),
-            "abstract": (c.get("abstract") or "")[:600],
+            "doi": doi,
+            "url": f"https://doi.org/{doi}" if doi else c.get("fullTextUrlList", {}).get("fullTextUrl", [{}])[0].get("url", ""),
+            "authors": (c.get("authorString") or "").split(", ")[:10],
+            "date": c.get("firstPublicationDate") or c.get("firstIndexDate"),
+            "category": c.get("journalTitle") or c.get("bookOrReportDetails", {}).get("publisher"),
+            "abstract": (c.get("abstractText") or "")[:600],
         })
     return out
 
