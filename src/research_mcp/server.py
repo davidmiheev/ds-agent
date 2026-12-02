@@ -230,7 +230,11 @@ def bioRxiv_search(query: str, max_results: int = 10) -> list[dict]:
         # authorList[].fullName is the structured form; authorString is
         # comma-separated display text, so splitting it on commas breaks any
         # name that itself contains one.
-        authors = [a.get("fullName") for a in (c.get("authorList") or {}).get("author", [])][:10]
+        # fullName is null for group/collective authors — those carry
+        # collectiveName instead.
+        authors = [(a.get("fullName") or a.get("collectiveName"))
+                   for a in (c.get("authorList") or {}).get("author", [])][:10]
+        authors = [a for a in authors if a]
         if not authors:
             authors = (c.get("authorString") or "").split(", ")[:10]
         out.append({
