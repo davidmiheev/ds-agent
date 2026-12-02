@@ -227,11 +227,21 @@ def bioRxiv_search(query: str, max_results: int = 10) -> list[dict]:
     out = []
     for c in (d.get("resultList") or {}).get("result", []) or []:
         doi = c.get("doi", "")
+        # authorList[].fullName is the structured form; authorString is
+        # comma-separated display text, so splitting it on commas breaks any
+        # name that itself contains one.
+        authors = [a.get("fullName") for a in (c.get("authorList") or {}).get("author", [])][:10]
+        if not authors:
+            authors = (c.get("authorString") or "").split(", ")[:10]
         out.append({
             "title": c.get("title"),
             "doi": doi,
-            "url": f"https://doi.org/{doi}" if doi else c.get("fullTextUrlList", {}).get("fullTextUrl", [{}])[0].get("url", ""),
-            "authors": (c.get("authorString") or "").split(", ")[:10],
+            # DOI-less preprints fall back to the canonical Europe PMC article
+            # page — fullTextUrlList entries are host-specific and not always
+            # valid links.
+            "url": (f"https://doi.org/{doi}" if doi
+                    else f"https://europepmc.org/article/{c.get('source', 'PPR')}/{c.get('id', '')}"),
+            "authors": authors,
             "date": c.get("firstPublicationDate") or c.get("firstIndexDate"),
             "category": c.get("journalTitle") or c.get("bookOrReportDetails", {}).get("publisher"),
             "abstract": (c.get("abstractText") or "")[:600],
